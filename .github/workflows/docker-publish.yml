@@ -1,0 +1,129 @@
+# Publica la imagen Docker del microservicio en GitHub Container Registry (ghcr.io).
+#
+#   master            → ghcr.io/joss30sg/crud-con-java-17-productos:latest   (+ :master, :sha-xxxxxxx)
+#   feature           → ghcr.io/joss30sg/crud-con-java-17-productos:feature  (+ :sha-xxxxxxx)
+#   release/1.0.0     → ghcr.io/joss30sg/crud-con-java-17-productos:1.0.0    (+ :release-1.0.0)
+#   tag v1.0.0        → ghcr.io/joss30sg/crud-con-java-17-productos:1.0.0 y :1.0
+#
+# La imagen se compila con los tests (el build falla si alguno no pasa) y, una vez publicada,
+# se descarga y se arranca para comprobar que responde.
+name: Imagen Docker
+
+on:
+  push:
+    branches: [master, feature, 'release/**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  publish:
+    name: Construir y publicar en ghcr.io
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.image.outputs.name }}
+      tag: ${{ steps.image.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Nombre de la imagen y versión de la release
+        id: image
+        run: |
+          name="$REGISTRY/${GITHUB_REPOSITORY,,}"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_NAME" == release/* ]]; then
+            echo "release=${GITHUB_REF_NAME#release/}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Etiquetas de la imagen
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=${{ steps.image.outputs.release }},enable=${{ steps.image.outputs.release != '' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=ref,event=branch
+            type=sha,format=short
+          labels: |
+            org.opencontainers.image.title=product-service
+            org.opencontainers.image.description=Microservicio reactivo CRUD de productos de aseguradoras (Java 17, Spring WebFlux, R2DBC, H2)
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Iniciar sesión en GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construir (con tests) y publicar
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            SKIP_TESTS=false
+            VERSION=${{ steps.image.outputs.release || '1.0.0' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Resumen
+        run: |
+          {
+            echo "### Imagen publicada"
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+            echo "Descargar: \`docker pull ${{ steps.image.outputs.name }}:${{ steps.image.outputs.tag }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  smoke-test:
+    name: Descargar y arrancar la imagen publicada
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Iniciar sesión en GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Arrancar el contenedor
+        run: |
+          image="${{ needs.publish.outputs.image }}:${{ needs.publish.outputs.tag }}"
+          docker run -d --name product-service -p 8080:8080 "$image"
+          for i in $(seq 1 40); do
+            curl -fs http://localhost:8080/actuator/health/readiness | grep -q UP && break
+            sleep 3
+          done
+
+      - name: Comprobar que la API y Swagger UI responden
+        run: |
+          curl -fsS -o /dev/null -w 'GET /                     → %{http_code} %{redirect_url}\n' http://localhost:8080/
+          curl -fsS -o /dev/null -w 'GET /swagger-ui/index.html → %{http_code}\n' http://localhost:8080/swagger-ui/index.html
+          curl -fsS http://localhost:8080/v3/api-docs | grep -q '"title":"Product Service'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/v1/insurance-products)" = "401"
+          echo "La imagen publicada arranca y responde correctamente"
+
+      - name: Logs
+        if: always()
+        # Las credenciales aleatorias del contenedor de prueba no se muestran en el log público
+        run: docker logs --tail 50 product-service 2>&1 | grep -vE '^\s+(ADMIN|USER)\s+:' || true

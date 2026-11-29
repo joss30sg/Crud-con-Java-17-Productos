@@ -1,0 +1,25 @@
+{
+  // GitHub Codespaces: abre el repositorio en la nube con el backend compilado y en marcha.
+  // Al crear: compila el jar. Al iniciar: arranca el backend en el puerto 8080 y abre Swagger UI.
+  "name": "product-service · Java 17",
+  // Imagen universal de Codespaces: trae Java 17+ y servidor SSH (gh codespace ssh / logs)
+  // sin instalar features; la imagen java:*-bookworm fallaba al instalar cualquier feature (apt, código 100)
+  "image": "mcr.microsoft.com/devcontainers/universal:2",
+  "postCreateCommand": "cd backend && ./mvnw -B -ntp -q package -DskipTests",
+  "postStartCommand": "bash .devcontainer/start.sh",
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": {
+      "label": "product-service (Swagger UI)",
+      "onAutoForward": "openBrowser"
+    }
+  },
+  "customizations": {
+    "codespaces": {
+      "openFiles": ["README.md"]
+    },
+    "vscode": {
+      "extensions": ["vscjava.vscode-java-pack", "vmware.vscode-spring-boot"]
+    }
+  }
+}
