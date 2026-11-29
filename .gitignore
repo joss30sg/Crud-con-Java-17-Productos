@@ -1,0 +1,44 @@
+# Único .gitignore del repositorio (aplica también a backend/)
+
+# Build (Maven)
+target/
+**/.mvn/wrapper/maven-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Logs
+*.log
+
+# Datos locales de H2
+data/
+*.mv.db
+*.trace.db
+
+# Secretos, llaves, certificados y credenciales: nunca se versionan
+.env
+.env.*
+app.env
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.truststore
+*.crt
+*.cer
+*.der
+*.csr
+id_rsa*
+id_ed25519*
+credentials*
+*.credentials
+*.publishsettings
+
+# Sistema
+.DS_Store
+Thumbs.db
